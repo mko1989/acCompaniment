@@ -106,3 +106,5 @@ work orders" in [CLAUDE.md](../CLAUDE.md) for the workflow and template.
 | [WO-099](WO-099-null-cue-makes-project-unopenable.md) | One `null` entry in a project's cues makes the whole project impossible to open | Medium | Open | - |
 | [WO-100](WO-100-old-workspace-routes-skip-cue-manager.md) | `POST /api/workspaces/save` and `GET /api/workspaces/:id` bypass the cue manager | Low | Done | - |
 | [WO-101](WO-101-audio-thread-frees-large-buffers.md) | The audio thread can free large decoded buffers inside the callback | Medium | Open | - |
+| [WO-102](WO-102-windows-supervisor-test-helper.md) | Windows Clippy rejects an unused supervisor test helper | Low | Done | - |
+| [WO-103](WO-103-error-banner-blocks-stop-all.md) | The audio error banner covers Stop All | High | Done | - |

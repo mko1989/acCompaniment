@@ -16,6 +16,33 @@
     background-color: #330000; /* Darker maroon for show mode */
 }
 
+#errorBanner {
+    display: flex;
+    flex: none;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 16px;
+    background: #8c3c00;
+    color: #fff;
+    font-size: 14px;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+}
+
+#errorBannerText {
+    max-height: 20vh;
+    overflow-y: auto;
+    overflow-wrap: anywhere;
+}
+
+#errorBanner button {
+    background: none;
+    border: none;
+    color: inherit;
+    font-size: 16px;
+    cursor: pointer;
+}
+
 /* Main horizontal layout container */
 #mainLayoutContainer {
     display: flex;
@@ -290,4 +317,4 @@
 }
 #closePropertiesSidebarBtn:hover {
     color: #ffffff;
-} 
+}

@@ -129,6 +129,26 @@ test('Stop All stops every playing cue', async ({ page, request }) => {
     expect((await getCue(request, b.id)).status).toBe('stopped');
 });
 
+test('Stop All works while a multiline audio error is displayed (WO-103)', async ({ page, request }) => {
+    const cue = await createTestCue(request, { loop: true });
+    const connections = await routeAppWebSocket(page);
+    await openApp(page);
+    await enterShowMode(page);
+    await cueButton(page, cue.id).click();
+    await expect(cueButton(page, cue.id)).toHaveClass(/playing/);
+
+    // At desktop width this device diagnostic wraps across the toolbar's height.
+    const message = 'Output device disconnected. ' + 'Unable to open the selected audio output. '.repeat(24);
+    connections.at(-1).page.send(JSON.stringify({ type: 'audio-engine-error', payload: { message } }));
+    const banner = page.getByRole('alert').filter({ hasText: 'Output device disconnected' });
+    await expect(banner).toBeVisible();
+    await page.locator('#stopAllButton').click({ timeout: 5000 });
+    await expect(cueButton(page, cue.id)).not.toHaveClass(/playing/);
+    expect((await getCue(request, cue.id)).status).toBe('stopped');
+    await banner.getByTitle('Dismiss').click();
+    await expect(banner).toHaveCount(0);
+});
+
 test('playback started on one page shows on another, live', async ({ page, context, request }) => {
     const cue = await createTestCue(request, { name: 'Two Pages Cue', durationSec: 10 });
     await openApp(page);

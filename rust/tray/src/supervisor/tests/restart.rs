@@ -114,16 +114,6 @@ fn a_server_that_answers_after_the_start_window_is_shown_running() {
     assert_eq!(probe_health(env.port), Health::Refused);
 }
 
-/// Every thread of the supervisor holds a reference to its state: when only the supervisor's own
-/// is left, no thread is.
-fn wait_for_threads_to_end(sup: &Supervisor) {
-    wait_for(
-        "the supervisor's threads to end",
-        Duration::from_secs(5),
-        || Arc::strong_count(&sup.inner) == 1,
-    );
-}
-
 /// The slow poll is a minute here: the poller has to end because it is woken, not because its
 /// sleep ran out.
 #[cfg(unix)]
@@ -158,6 +148,11 @@ fn the_health_poller_ends_when_a_slow_server_is_restarted_or_stopped() {
     drop(st);
 
     sup.shutdown();
-    wait_for_threads_to_end(&sup);
+    // Each supervisor thread holds an Arc until it exits.
+    wait_for(
+        "the supervisor's threads to end",
+        Duration::from_secs(5),
+        || Arc::strong_count(&sup.inner) == 1,
+    );
     assert_eq!(env.notices(), vec![Notice::TakingTooLong; 2]);
 }
