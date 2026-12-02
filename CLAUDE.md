@@ -5,7 +5,9 @@ engine, data layer, cpal/symphonia audio engine) serving a JS browser UI
 (`src/frontend/`). Ported from a Node app, which is no longer in this project
 (rust/DECISIONS.md ADR-020); `rust/MAP.md` and `rust/HANDOFF.md` say where the
 port stands. Not part of the app: `companion-module-highpass-accompaniment/` and
-`archive/` (local only, ignored by git). See README.md for running and the test scripts.
+`archive/` (local only, ignored by git), `docs/history/` (notes from the Node
+era) and `legacy/` (unused Electron files). See README.md for running and the
+test scripts, `docs/QUICKSTART.md` for a short start.
 
 ## Bugs are resolved through work orders
 
@@ -86,6 +88,18 @@ Dated entries: investigation, tests written, code changed, test results.
 ## Decision
 Dated entries: what was decided, by whom. "Pending" until the owner decides.
 ```
+
+## Files stay under 500 lines
+
+No code file in the project (Rust, JS, HTML, CSS, scripts, tests) is longer
+than 500 lines, counting everything in it: comments, blank lines, and a Rust
+file's `#[cfg(test)]` module. When a change would take a file over, split it
+first, by topic, into a module or folder of smaller files. A Rust file becomes
+`name/mod.rs` with submodules and re-exports, so callers don't change. A split
+moves code without changing what it does; a bug found while splitting gets a
+work order like any other. To check:
+`git ls-files | grep -E '\.(rs|js|mjs|cjs|ts|html|css|py|sh)$' | xargs wc -l | sort -rn | awk '$1>500'`
+(prints only the `total` line when every file is within the limit).
 
 ## Tests
 

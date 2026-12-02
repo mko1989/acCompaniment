@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Open |
+| Status | Done |
 | Severity | Low (tooling) |
 | Feature | Test scripts (`package.json` `test:rust`) |
 | Opened | 2026-11-24, by Claude (the owner ran `npm run test:unit` on an Ubuntu box) |
@@ -24,5 +24,7 @@ doesn't exist".
 ## What has been done
 - 2026-11-24: opened.
 
+- 2026-12-02 — Reproduced the missing sidecar in an isolated checkout. The unit command now builds the server that the supervisor tests launch. Its test-only Tauri config omits installer resources, so neither the staged binary nor bundled FFmpeg is a prerequisite. Verified with `npm run test:unit` in the isolated checkout, with optional npm packages omitted.
+
 ## Decision
-Pending.
+- 2026-12-02 — Codex, while continuing the open work orders. Use the locally built server for supervisor tests and keep installer resource staging in the packaging workflow.

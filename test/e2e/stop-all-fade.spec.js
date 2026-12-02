@@ -37,11 +37,11 @@ test('Stop All (fade) on a cue with no fade of its own shows a fading state, the
 
         await page.locator('#stopAllButton').click();
         await expect(button).toHaveClass(/fading-out/, { timeout: 2000 });
-        await expect(button).toContainText('Fading:');
+        await expect(button.locator('.cue-fade-countdown')).toHaveText(/^\u2198 \d+ ms$/);
 
         await expect(button).not.toHaveClass(/playing/, { timeout: 6000 });
         await expect(button).not.toHaveClass(/fading/);
-        await expect(button).not.toContainText('Fading:');
+        await expect(button.locator('.cue-fade-countdown')).toHaveText('');
     } finally {
         await deleteCue(request, cue.id);
     }
@@ -64,7 +64,9 @@ test('a cue with a fade-in shows a fading-in state while it ramps up', async ({ 
     try {
         const button = await playInShowMode(page, cue.id);
         await expect(button).toHaveClass(/fading-in/, { timeout: 2000 });
+        await expect(button.locator('.cue-fade-countdown')).toHaveText(/^\u2197 \d+ ms$/);
         await expect(button).not.toHaveClass(/fading-in/, { timeout: 6000 });
+        await expect(button.locator('.cue-fade-countdown')).toHaveText('');
         await expect(button).toHaveClass(/playing/);
     } finally {
         await request.post(`/api/cues/${cue.id}/stop`).catch(() => {});

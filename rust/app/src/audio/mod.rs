@@ -5,3 +5,4 @@ pub mod decode;
 pub mod devices;
 pub mod engine;
 pub mod pcm_cache;
+pub mod pcm_warmer;

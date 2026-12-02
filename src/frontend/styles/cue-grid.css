@@ -337,14 +337,46 @@
     color: white;
 }
 
-/* Specific style for fading-out */
-.cue-button.fading-out {
-    background-color: var(--cue-fading-out-bg, #a52a2a);
+/* The fade countdown: just above the timers, centered like them, only while
+   the cue fades. Positioned out of the layout (inside the timer row, which is
+   its containing block), so showing it doesn't push the cue's name up (WO-057) */
+.cue-time-display-container {
+    position: relative;
+}
+.cue-fade-countdown {
+    display: none;
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 100%;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+}
+.cue-fade-countdown-ms {
+    display: inline-block;
+    text-align: right;
+}
+.cue-button.fading .cue-fade-countdown {
+    display: block;
 }
 
-/* Optional: Specific style for fading-in */
+/* While a cue fades, its background moves between the stopped gray and the
+   playing green over the time the fade has left (--cue-fade-ms, set by
+   cueGrid.js when the fade starts). A running animation also wins over
+   :hover, so the operator who just pressed the cue sees it (WO-058). */
 .cue-button.fading-in {
-    background-color: var(--cue-fading-in-bg, #2a8fa5);
+    animation: cue-bg-fade-in var(--cue-fade-ms, 0ms) linear forwards;
+}
+.cue-button.fading-out {
+    animation: cue-bg-fade-out var(--cue-fade-ms, 0ms) linear forwards;
+}
+@keyframes cue-bg-fade-in {
+    from { background-color: var(--cue-default-bg); }
+    to { background-color: var(--cue-playing-bg); }
+}
+@keyframes cue-bg-fade-out {
+    from { background-color: var(--cue-playing-bg); }
+    to { background-color: var(--cue-default-bg); }
 }
 
 /* Fade pulse animation for visual feedback during fading */

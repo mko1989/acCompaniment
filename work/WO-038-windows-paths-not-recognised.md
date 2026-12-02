@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | In progress |
+| Status | Done |
 | Severity | Critical (Windows: the server does not start) |
 | Feature | The data layer's paths (`rust/app/src/core/nodefs.rs`: Node's `path`) on Windows |
 | Opened | 2026-11-23, by Claude (CI on Windows, run 45270613387: `Failed to start server: ENAMETOOLONG: name too long, mkdir 'D:\a\acCompaniment\acCompaniment/D:\a\_temp/accompaniment-start/audio'`) |
@@ -39,6 +39,8 @@ the smoke suite runs.
   its own unit test (`nodepath_win32.rs`). Windows run in CI pending.
 - The test and the fix were written together, not test first: the bug was a missing port, and
   the recorded cases are the reproduction.
+
+- 2026-12-02 — [Windows CI run 46021212413](https://github.com/mko1989/acCompaniment/actions/runs/46021212413) built and started the server, passed the Rust unit cases, and passed the smoke and browser suites at commit `223b652`.
 
 ## Decision
 - 2026-11-23, Claude on the owner's delegation (ADR-016): port `path.win32` as proposed (the

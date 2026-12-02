@@ -93,7 +93,7 @@ const test = base.test.extend({
             new Promise((r) => setTimeout(() => r(true), 10000)),
         ]);
         if (timedOut) {
-            // Known rtaudio.js shutdown deadlock (FIX_PLAN.md G8).
+            // Known rtaudio.js shutdown deadlock (docs/history/FIX_PLAN.md G8).
             child.kill('SIGKILL');
             await exited;
         }

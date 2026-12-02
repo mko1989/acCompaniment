@@ -20,8 +20,11 @@ import { showErrorBanner } from './ui/errorBanner.js';
 // cued or paused cues as idle, and crossfade mode as off).
 window.audioController = audioController.default;
 
-// WebSocket connection instance
+// The WebSocket connection. It is replaced on every reconnect, so it is the
+// one source of truth for "the current socket": other modules never keep a
+// copy of it - they send and invoke through websocketBindings below (WO-076).
 let websocket = null;
+let hasConnectedBefore = false;
 
 // Callback for cue list updates
 let _cueListUpdatedCallback = null;
@@ -40,6 +43,10 @@ async function initWebSocket() {
             
             websocket.onopen = () => {
                 console.log('Renderer: WebSocket connected successfully.');
+                if (hasConnectedBefore) {
+                    handleReconnected();
+                }
+                hasConnectedBefore = true;
                 resolve(websocket);
             };
             
@@ -73,6 +80,17 @@ async function initWebSocket() {
             reject(error);
         }
     });
+}
+
+// After a reconnect the server sends its current state again, as it does to
+// any new connection: the cue list, then a cue_status for each cue that is
+// playing, paused or cued. Cues that stopped while the page was cut off get
+// no message, so forget the playback state from before the drop (the cue
+// list that follows redraws every button from it). Runs on 'open', which
+// comes before any message on the new socket.
+function handleReconnected() {
+    console.log('Renderer: WebSocket reconnected - re-syncing playback state from the server.');
+    audioController.default.clearServerPlaybackState();
 }
 
 // Handle incoming WebSocket messages
@@ -177,25 +195,42 @@ function handleWebSocketMessage(data) {
 
 // WebSocket-based IPC bindings (simplified version)
 const websocketBindings = {
+    // Returns whether the message went out.
     send: (channel, payload) => {
         if (websocket && websocket.readyState === WebSocket.OPEN) {
             websocket.send(JSON.stringify({
                 type: channel,
                 payload: payload
             }));
-        } else {
-            console.warn(`Renderer: WebSocket not connected, cannot send message: ${channel}`);
+            return true;
         }
+        console.warn(`Renderer: WebSocket not connected, cannot send message: ${channel}`);
+        return false;
     },
     
     invoke: async (channel, ...args) => {
         return new Promise((resolve, reject) => {
-            if (!websocket || websocket.readyState !== WebSocket.OPEN) {
+            // The reply comes back on the socket the request went out on
+            // (a reconnect meanwhile replaces `websocket`).
+            const socket = websocket;
+            if (!socket || socket.readyState !== WebSocket.OPEN) {
                 reject(new Error('WebSocket not connected'));
                 return;
             }
             
             const requestId = `req_${Date.now()}_${Math.random()}`;
+            let timeoutId = null;
+            const finish = () => {
+                clearTimeout(timeoutId);
+                socket.removeEventListener('message', responseHandler);
+                socket.removeEventListener('close', closeHandler);
+            };
+            // No reply can come once that socket is gone - fail now rather
+            // than at the timeout.
+            const closeHandler = () => {
+                finish();
+                reject(new Error(`WebSocket closed before the reply to ${channel}`));
+            };
             
             // Set up one-time listener for response
             const responseHandler = (event) => {
@@ -203,7 +238,7 @@ const websocketBindings = {
                     const data = JSON.parse(event.data);
                     // Handle both response format and direct response
                     if ((data.type === `${channel}_response` || data.type === `response_${channel}`) && data.requestId === requestId) {
-                        websocket.removeEventListener('message', responseHandler);
+                        finish();
                         if (data.error) {
                             reject(new Error(data.error));
                         } else {
@@ -212,7 +247,7 @@ const websocketBindings = {
                         }
                     } else if (data.requestId === requestId) {
                         // Handle direct response with requestId match
-                        websocket.removeEventListener('message', responseHandler);
+                        finish();
                         if (data.error) {
                             reject(new Error(data.error));
                         } else {
@@ -220,24 +255,25 @@ const websocketBindings = {
                         }
                     }
                 } catch (error) {
-                    websocket.removeEventListener('message', responseHandler);
+                    finish();
                     reject(error);
                 }
             };
             
-            websocket.addEventListener('message', responseHandler);
+            socket.addEventListener('message', responseHandler);
+            socket.addEventListener('close', closeHandler);
             
             // Send request - handle single argument vs multiple arguments
             const payload = args.length === 1 ? args[0] : args;
-            websocket.send(JSON.stringify({
+            socket.send(JSON.stringify({
                 type: channel,
                 requestId: requestId,
                 payload: payload
             }));
             
             // Timeout after 10 seconds
-            setTimeout(() => {
-                websocket.removeEventListener('message', responseHandler);
+            timeoutId = setTimeout(() => {
+                finish();
                 reject(new Error(`Request timeout: ${channel}`));
             }, 10000);
         });
@@ -323,9 +359,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         // 5. Initialize AudioController (server-primary playback - see
         // src/frontend/audio/audioController.js for why this only needs
-        // cueStore + the WebSocket, not the UI modules)
+        // cueStore + the WebSocket bindings, not the UI modules). It gets the
+        // bindings, not the socket: a reconnect replaces the socket (WO-076).
         console.log('Renderer: Initializing AudioController...');
-        await audioController.default.init(cueStore, websocket);
+        await audioController.default.init(cueStore, websocketBindings);
         console.log('Renderer: AudioController initialized.');
 
         // 6. WaveformControls is initialized in ui.js during ui.init()
@@ -371,6 +408,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 });
 
-// Export WebSocket instance for use by other modules
-export { websocket, websocketBindings };
+// Other modules talk to the server through the bindings only - never through
+// a socket they keep (a reconnect replaces it; WO-076).
+export { websocketBindings };
 

@@ -16,19 +16,21 @@
 // locally could make it flash "playing" on the main grid, the /remote
 // page, and Companion. Local preview should never touch shared state.
 
-let websocket;
+// The renderer's WebSocket bindings (renderer.js). Messages go out through
+// them, never through a socket kept here: a reconnect replaces the socket,
+// and a kept one left every cue press dead after it (WO-076).
+let websocketBindings;
 let cueStoreRef;
 let audioControllerInitialized = false;
 
 const serverPlaybackState = new Map();
 
 function sendServerMessage(type, payload = {}) {
-    if (!websocket || websocket.readyState !== WebSocket.OPEN) {
-        console.warn(`AudioController: WebSocket not connected, cannot send ${type}`);
+    if (!websocketBindings) {
+        console.warn(`AudioController: not initialized, cannot send ${type}`);
         return false;
     }
-    websocket.send(JSON.stringify({ type, payload }));
-    return true;
+    return websocketBindings.send(type, payload);
 }
 
 function formatTimeMMSS(seconds) {
@@ -65,6 +67,13 @@ function updateServerPlaybackState(payload) {
         playlistIndex: pick('playlistIndex', null),
         nextPlaylistIndex: pick('nextPlaylistIndex', null),
     });
+}
+
+// The server re-sends the live state of every playing, paused or cued cue
+// to a new connection; on a reconnect, what this page knew from before the
+// drop is out of date (renderer.js handleReconnected).
+function clearServerPlaybackState() {
+    serverPlaybackState.clear();
 }
 
 function playlistItemName(cue, index) {
@@ -271,9 +280,9 @@ function previewCue(cue) {
 
 // --- Bootstrap ------------------------------------------------------------
 
-function init(cs, websocketInstance) {
+function init(cs, bindings) {
     cueStoreRef = cs;
-    websocket = websocketInstance;
+    websocketBindings = bindings;
     audioControllerInitialized = true;
     console.log('AudioController: Initialized (server-primary playback).');
 }
@@ -283,6 +292,7 @@ export default {
     previewCue,
     stopPreview,
     updateServerPlaybackState,
+    clearServerPlaybackState,
     toggle,
     stopAll,
     playlistNavigateNext,

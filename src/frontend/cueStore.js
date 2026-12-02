@@ -10,6 +10,47 @@ let cueGridAPI; // Specifically for refreshing the cue grid
 
 let isInitialized = false; // Flag to indicate if init has completed
 
+// A failed or timed-out get-cues keeps the cues the store already has (the
+// server's cue-list broadcast usually drew them first) and asks again,
+// backing off; the next cue-list broadcast makes the retries moot (WO-060).
+const LOAD_RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 16000];
+let loadRetryTimer = null;
+let loadRetryAttempt = 0;
+let loadRetryGeneration = 0; // bumped on cancel: a retry already in flight is then ignored
+
+function cancelLoadRetry() {
+    clearTimeout(loadRetryTimer);
+    loadRetryTimer = null;
+    loadRetryAttempt = 0;
+    loadRetryGeneration += 1;
+}
+
+function scheduleLoadRetry() {
+    if (loadRetryAttempt >= LOAD_RETRY_DELAYS_MS.length) {
+        console.error(`CueStore: Giving up loading cues from the server after ${loadRetryAttempt} retries; the next cue-list update from the server will fill the grid.`);
+        loadRetryAttempt = 0;
+        return;
+    }
+    const delay = LOAD_RETRY_DELAYS_MS[loadRetryAttempt];
+    loadRetryAttempt += 1;
+    console.warn(`CueStore: Retrying the cue load in ${delay} ms (retry ${loadRetryAttempt} of ${LOAD_RETRY_DELAYS_MS.length}).`);
+    const generation = loadRetryGeneration;
+    loadRetryTimer = setTimeout(async () => {
+        loadRetryTimer = null;
+        const stillWanted = () => generation === loadRetryGeneration;
+        const loaded = await fetchCues(stillWanted);
+        if (!stillWanted()) return;
+        if (loaded) {
+            loadRetryAttempt = 0;
+            if (cueGridAPI && typeof cueGridAPI.renderCues === 'function') {
+                cueGridAPI.renderCues();
+            }
+        } else {
+            scheduleLoadRetry();
+        }
+    }, delay);
+}
+
 // Fields that change while a cue plays (or on every save) without anything
 // in the properties form changing.
 const RUNTIME_FIELDS = ['status', 'currentTime', 'totalTime', 'currentPlaylistIndex', 'updatedAt', 'filePath'];
@@ -37,6 +78,9 @@ function shouldRefreshPropertiesFor(previousCue, nextCue) {
 
 // This is the actual handler function
 function _handleCuesUpdated(updatedCues) {
+    if (Array.isArray(updatedCues)) {
+        cancelLoadRetry(); // the server's full list, newer than any retry would get
+    }
     const previousCues = new Map((cues || []).map((cue) => [cue.id, cue]));
     console.log('**************** CueStore (_handleCuesUpdated) ENTERED ****************');
     console.log('CueStore (_handleCuesUpdated): Received cues from server. Count:', updatedCues ? updatedCues.length : 'N/A');
@@ -135,16 +179,31 @@ function init(websocketBindingsInstance, uiHandles) { // Changed from ipcRendere
     isInitialized = true; // Set flag after init completes
 }
 
+// Loads the cue list; on failure keeps the cues already in the store and
+// retries in the background (see scheduleLoadRetry). Returns whether this
+// first attempt worked.
 async function loadCuesFromServer() {
     if (!websocketBindings) {
         console.error('CueStore: WebSocket bindings not initialized. Cannot load cues.');
         return false;
     }
+    cancelLoadRetry();
+    const loaded = await fetchCues();
+    if (!loaded) {
+        scheduleLoadRetry();
+    }
+    return loaded;
+}
+
+// Asks the server for the cue list and stores it, unless `shouldApply()`
+// says by then it is no longer wanted. Returns whether a list came back.
+async function fetchCues(shouldApply = () => true) {
     try {
         console.log('CueStore: Requesting cues from server...');
         // Use WebSocket invoke instead of IPC invoke
         const loadedCues = await websocketBindings.invoke('get-cues');
         if (Array.isArray(loadedCues)) {
+            if (!shouldApply()) return true;
             // Ensure all cues from server have default trigger structures
             cues = loadedCues.map(cue => ({
                 ...cue,
@@ -154,13 +213,11 @@ async function loadCuesFromServer() {
             console.log('CueStore: Cues loaded from server and sanitized:', cues);
             return true;
         } else {
-            console.error('CueStore: Received invalid cue data from server:', loadedCues);
-            cues = []; // Fallback to empty
+            console.error('CueStore: Received invalid cue data from server; keeping the cues already loaded:', loadedCues);
             return false;
         }
     } catch (error) {
-        console.error('CueStore: Error loading cues from server:', error);
-        cues = []; // Fallback to empty on error
+        console.error('CueStore: Error loading cues from server; keeping the cues already loaded:', error);
         return false;
     }
 }

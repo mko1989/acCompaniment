@@ -34,7 +34,7 @@
                     <h2>App Configuration</h2>
                     <div class="form-group">
                         <label for="configAudioOutputDevice">Audio Output Device:</label>
-                        <select id="configAudioOutputDevice" class="styled-select"></select>
+                        <select id="configAudioOutputDevice" class="styled-select"><option value="default">System Default</option></select>
                     </div>
                     <div class="form-group">
                         <label for="configAudioOutputChannelCount">Output Channel Count:</label>

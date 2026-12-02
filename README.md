@@ -172,7 +172,7 @@ Then open `http://<machine>:3333` from any browser on the network. The package's
 - `rust/app/` — the server: `src/server/` (HTTP, WebSocket), `src/core/` (cues, projects, media
   library, cue engine, playlist and retrigger logic, the mixer), `src/audio/` (devices,
   decoding, output)
-- `rust/tray/` — the tray app (Tauri): `src/supervisor.rs` runs the server
+- `rust/tray/` — the tray app (Tauri): `src/supervisor/` runs the server
 - `rust/` — the port's records: `MAP.md` (plan and state), `DECISIONS.md` (ADRs),
   `HANDOFF.md`, `app-cases/` (recorded HTTP behavior), `research/`
 - `src/frontend/` — browser UI
@@ -208,6 +208,10 @@ Then open `http://<machine>:3333` from any browser on the network. The package's
 *   `npm run test:audio:ui` - The same idea through the browser UI (`test/audio-ui/`,
     Playwright): real clicks on cues, sidebars, Stop All, XFADE and the remote page, checked
     against the recording.
+
+    Both audio suites use the optional RtAudio recorder. On Linux, building it from source
+    requires `libpulse-dev` and `cmake`. Install them before running `npm ci --include=optional`.
+    To install only the tooling for the other suites, run `npm ci --omit=optional`.
 
     Both need a loopback device: macOS `brew install blackhole-2ch`, Windows VB-Cable, Linux
     `snd-aloop` - or any virtual device whose input echoes its output (found by name; set

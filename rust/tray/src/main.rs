@@ -1,7 +1,7 @@
 //! acCompaniment's tray app (ADR-008, ADR-022): runs the server binary (`accompaniment`) as a
 //! child process, shows its state in the tray, and opens the browser UI. No window of its own
 //! (ADR-022 note, 2026-11-24): settings, the port included, are in the browser UI. The process
-//! supervision, ported from the Electron launcher, is in `supervisor.rs`.
+//! supervision, ported from the Electron launcher, is in `supervisor/`.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -179,7 +179,7 @@ fn show_logs(app: &AppHandle) -> Result<(), String> {
 fn restart_server(app: &AppHandle) {
     let sup = &app.state::<Arc<App>>().supervisor;
     let port = config::configured_port(sup.data_dir()).unwrap_or(sup.status().port);
-    sup.set_port(port);
+    sup.restart(port);
 }
 
 fn show_about(app: &AppHandle) {

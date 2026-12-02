@@ -214,3 +214,98 @@ test('new cues are created with the default fades, loop and retrigger behavior',
     expect(cue.retriggerBehavior).toBe('stop');
     await expect(cueButton(page, cueId).locator('.cue-retrigger-badge')).toHaveAttribute('title', 'Stop');
 });
+
+test('a crossfade time of 0 shows as 0, not 2000 (WO-077)', async ({ page }) => {
+    // The server refuses to save a crossfade under 100 ms, but loads its
+    // config file as it finds it - a 0 there (written by hand, or by an older
+    // version) is what the sidebar is given. Stand in for that file.
+    await page.routeWebSocket(/^wss?:\/\/[^/]+\/?$/, (ws) => {
+        const server = ws.connectToServer();
+        server.onMessage((message) => {
+            const data = typeof message === 'string' ? JSON.parse(message) : null;
+            if (data?.type === 'get-app-config_response' && data.payload) data.payload.crossfadeTime = 0;
+            ws.send(data ? JSON.stringify(data) : message);
+        });
+    });
+    await openConfig(page);
+    await expect(page.locator('#crossfadeTime')).toHaveValue('0');
+});
+
+// --- Edits while the device list loads (WO-079) -----------------------------
+// The server's device list can be slow (CoreAudio), and since WO-059 the
+// sidebar is usable before it arrives.
+
+/** Holds the server's device list back until the returned function is called. */
+async function holdDeviceList(page) {
+    let release;
+    const released = new Promise((r) => { release = r; });
+    await page.route('**/api/audio/output-devices', async (route) => {
+        await released;
+        await route.continue().catch(() => {});
+    });
+    return release;
+}
+
+test('a setting changed while the device list is loading is saved (WO-079)', async ({ page, request }) => {
+    const release = await holdDeviceList(page);
+    const listArrives = page.waitForResponse('**/api/audio/output-devices');
+    await openConfig(page);
+    await setNumber(page, '#crossfadeTime', 4321);
+    await expect.poll(savedConfig(request, 'crossfadeTime')).toBe(4321);
+    release();
+    await listArrives;
+    await expect(page.locator('#configAudioOutputDevice option').first()).toHaveText('System Default');
+    expect(await savedConfig(request, 'crossfadeTime')()).toBe(4321);
+});
+
+test('a setting changed just before the device list arrives is saved (WO-079)', async ({ page, request }) => {
+    const { devices } = await (await request.get('/api/audio/output-devices')).json();
+    const listArrives = page.waitForResponse('**/api/audio/output-devices');
+    await openConfig(page);
+    await listArrives;
+    // The list is reloaded (as when a device is plugged in) and answers at
+    // once - inside the half-second the save waits for more typing.
+    await page.route('**/api/audio/output-devices', (route) => route.fulfill({ json: { success: true, devices } }));
+    await setNumber(page, '#crossfadeTime', 4321);
+    await page.evaluate(async () => (await import('/ui/appConfigUI.js')).loadAudioOutputDevices());
+    await expect.poll(savedConfig(request, 'crossfadeTime')).toBe(4321);
+});
+
+test('a configured device stays configured when another setting saves while the device list loads (WO-079)', async ({ page, request }) => {
+    await request.put('/api/config', { data: { audioOutputDeviceId: 'Imaginary Interface' } });
+    const release = await holdDeviceList(page);
+    const listArrives = page.waitForResponse('**/api/audio/output-devices');
+    await openConfig(page);
+    const select = page.locator('#configAudioOutputDevice');
+    await expect(select).toHaveValue('Imaginary Interface');
+    await setNumber(page, '#crossfadeTime', 4321);
+    await expect.poll(savedConfig(request, 'crossfadeTime')).toBe(4321);
+    expect(await savedConfig(request, 'audioOutputDeviceId')()).toBe('Imaginary Interface');
+    release();
+    await listArrives;
+    await expect(select.locator('option:checked')).toHaveText('Imaginary Interface (not connected)');
+    expect(await savedConfig(request, 'audioOutputDeviceId')()).toBe('Imaginary Interface');
+});
+
+test('the device dropdown shows "System Default" while the list loads', async ({ page }) => {
+    const release = await holdDeviceList(page);
+    await openConfig(page);
+    await expect(page.locator('#configAudioOutputDevice')).toHaveValue('default');
+    await expect(page.locator('#configAudioOutputDevice option:checked')).toHaveText('System Default');
+    release();
+});
+
+test('a device picked while the list reloads stays picked and saves (WO-079)', async ({ page, request }) => {
+    const { devices } = await (await request.get('/api/audio/output-devices')).json();
+    test.skip(devices.length === 0, 'no audio output devices on this machine');
+    const listArrives = page.waitForResponse('**/api/audio/output-devices');
+    await openConfig(page);
+    await listArrives;
+    // The list is reloaded (as when a device is plugged in) and answers
+    // inside the half-second the save waits for more changes.
+    await page.route('**/api/audio/output-devices', (route) => route.fulfill({ json: { success: true, devices } }));
+    await page.locator('#configAudioOutputDevice').selectOption(devices[0].name);
+    await page.evaluate(async () => (await import('/ui/appConfigUI.js')).loadAudioOutputDevices());
+    await expect(page.locator('#configAudioOutputDevice')).toHaveValue(devices[0].name);
+    await expect.poll(savedConfig(request, 'audioOutputDeviceId')).toBe(devices[0].name);
+});

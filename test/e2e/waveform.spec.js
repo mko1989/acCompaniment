@@ -355,3 +355,109 @@ test('clicking the expanded editor moves the sidebar playhead too', async ({ pag
     await expect.poll(() => cursorPct(page, '#waveformDisplay')).toBe(50);
     await expect.poll(() => playheadSeconds(page)).toBeCloseTo(2, 1);
 });
+
+// --- Zoom (WO-075) ----------------------------------------------------------
+
+/** Records every zoom() call on the waveforms created from now on, as { container, level }. */
+async function spyOnZoom(page) {
+    await page.evaluate(() => {
+        window.__zoomCalls = [];
+        const create = window.WaveSurfer.create.bind(window.WaveSurfer);
+        window.WaveSurfer.create = (options) => {
+            const waveform = create(options);
+            const zoom = waveform.zoom.bind(waveform);
+            waveform.zoom = (level) => {
+                window.__zoomCalls.push({ container: options.container.id, level });
+                return zoom(level);
+            };
+            return waveform;
+        };
+    });
+}
+
+/** Turns the mouse wheel one notch (zoom in) over a waveform; returns the zoom() calls it made. */
+async function wheelZoomIn(page, container) {
+    const box = await settledBox(page, page.locator(container));
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.evaluate(() => { window.__zoomCalls = []; });
+    await page.mouse.wheel(0, -100);
+    // Every wheel listener runs on the one event, so once one call is in, all of them are.
+    await expect.poll(() => page.evaluate(() => window.__zoomCalls.length)).toBeGreaterThan(0);
+    return page.evaluate(() => window.__zoomCalls);
+}
+
+test('one wheel notch zooms the waveform one step, however many cues have been opened (WO-075)', async ({ page, request }) => {
+    const cue = await createTestCue(request, { durationSec: DURATION });
+    const other = await createTestCue(request, { durationSec: 3 });
+    await openApp(page);
+    await spyOnZoom(page);
+    // Open the cue, another one, and the first again: three waveforms in the same panel.
+    await cueButton(page, cue.id).click();
+    await expect(page.locator('#wfTotalDuration')).toHaveText(/0:04\.0\d\d/, { timeout: 10000 });
+    await cueButton(page, other.id).click();
+    await expect(page.locator('#wfTotalDuration')).toHaveText(/0:03\.0\d\d/, { timeout: 10000 });
+    await cueButton(page, cue.id).click();
+    await expect(page.locator('#wfTotalDuration')).toHaveText(/0:04\.0\d\d/, { timeout: 10000 });
+
+    expect(await wheelZoomIn(page, '#waveformDisplay')).toEqual([{ container: 'waveformDisplay', level: 1 }]);
+    expect(await wheelZoomIn(page, '#waveformDisplay')).toEqual([{ container: 'waveformDisplay', level: 2 }]);
+});
+
+test('one wheel notch zooms the expanded editor one step, however often it has been opened (WO-075)', async ({ page, request }) => {
+    const cue = await createTestCue(request, { durationSec: DURATION });
+    await openApp(page);
+    await spyOnZoom(page);
+    await cueButton(page, cue.id).click();
+    await expect(page.locator('#wfTotalDuration')).toHaveText(/0:04\.0\d\d/, { timeout: 10000 });
+    await openExpanded(page);
+    await page.locator('#collapseBottomPanelBtn').click();
+    await openExpanded(page);
+
+    expect(await wheelZoomIn(page, '#expandedWaveformDisplay')).toEqual([{ container: 'expandedWaveformDisplay', level: 1 }]);
+});
+
+test('zoom starts over for each cue opened and each opening of the expanded editor; a double-click resets it (WO-075)', async ({ page, request }) => {
+    const cue = await createTestCue(request, { durationSec: DURATION });
+    const other = await createTestCue(request, { durationSec: 3 });
+    await openApp(page);
+    await spyOnZoom(page);
+    await cueButton(page, cue.id).click();
+    await expect(page.locator('#wfTotalDuration')).toHaveText(/0:04\.0\d\d/, { timeout: 10000 });
+    await wheelZoomIn(page, '#waveformDisplay');
+    await wheelZoomIn(page, '#waveformDisplay');
+
+    // A double-click resets this waveform's zoom (it seeks too - a double-click is two clicks).
+    await page.evaluate(() => { window.__zoomCalls = []; });
+    await page.locator('#waveformDisplay').dblclick();
+    await expect.poll(() => page.evaluate(() => window.__zoomCalls)).toEqual([{ container: 'waveformDisplay', level: 0 }]);
+    expect(await wheelZoomIn(page, '#waveformDisplay')).toEqual([{ container: 'waveformDisplay', level: 1 }]);
+
+    // The expanded editor zooms on its own, and starts over when it is reopened.
+    await openExpanded(page);
+    await wheelZoomIn(page, '#expandedWaveformDisplay');
+    expect(await wheelZoomIn(page, '#expandedWaveformDisplay')).toEqual([{ container: 'expandedWaveformDisplay', level: 2 }]);
+    await page.locator('#collapseBottomPanelBtn').click();
+    await openExpanded(page);
+    expect(await wheelZoomIn(page, '#expandedWaveformDisplay')).toEqual([{ container: 'expandedWaveformDisplay', level: 1 }]);
+    await page.locator('#collapseBottomPanelBtn').click();
+
+    // Another cue's waveform starts unzoomed.
+    await wheelZoomIn(page, '#waveformDisplay');
+    await cueButton(page, other.id).click();
+    await expect(page.locator('#wfTotalDuration')).toHaveText(/0:03\.0\d\d/, { timeout: 10000 });
+    expect(await wheelZoomIn(page, '#waveformDisplay')).toEqual([{ container: 'waveformDisplay', level: 1 }]);
+});
+
+// --- Time readout (WO-078) --------------------------------------------------
+
+test('waveform times are rounded to the millisecond before being split into minutes (WO-078)', async ({ page }) => {
+    await openApp(page);
+    const formatted = await page.evaluate(async () => {
+        const { formatWaveformTime } = await import('/ui/waveformControls.js');
+        return [0, 1.5, 59.9996, 75.5, 119.9999, 3599.9996, 0.0004, -0.0004, NaN, undefined].map(formatWaveformTime);
+    });
+    expect(formatted).toEqual([
+        '0:00.000', '0:01.500', '1:00.000', '1:15.500', '2:00.000', '60:00.000',
+        '0:00.000', '0:00.000', '0:00.000', '0:00.000',
+    ]);
+});

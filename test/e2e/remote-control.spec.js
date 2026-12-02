@@ -2,7 +2,7 @@
  * Real-browser tests of the /remote page (src/frontend/remote_control/
  * remote.html) - the simplified cue grid meant for a phone/tablet on the
  * LAN. This is a separate, self-contained page from the main UI, with its
- * own WebSocket handling and REST calls (see FIX_PLAN.md G5).
+ * own WebSocket handling and REST calls (see docs/history/FIX_PLAN.md G5).
  */
 
 const { test, expect } = require('./fixtures');

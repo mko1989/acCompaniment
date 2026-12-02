@@ -2,7 +2,7 @@
  * Cue buttons: what they show (name, duration, time counting, retrigger
  * badge) and every playback state they can be in - playing, paused,
  * fading in/out, cued, ducked, several instances - plus playlist
- * navigation arrows and drag-to-reorder.
+ * navigation arrows. Drag-to-reorder is in cue-reorder.spec.js.
  */
 
 const { test, expect } = require('./fixtures');
@@ -143,9 +143,118 @@ test('Fade Out and Stop: the button shows the fade-out, then stops', async ({ pa
     await expect(button).toHaveClass(/playing/);
     await button.click();
     await expect(button).toHaveClass(/fading-out/);
-    await expect(button).toContainText('Fading:');
+    await expect(button.locator('.cue-fade-countdown')).toHaveText(/^\u2198 \d+ ms$/);
     await expect(button).not.toHaveClass(/playing/, { timeout: 5000 });
     await expect(button).not.toHaveClass(/fading/);
+});
+
+test('the fade-out countdown shows above the timers as ↘ and milliseconds, centered, without moving anything', async ({ page, request }) => {
+    const cue = await createTestCue(request, { retriggerBehavior: 'fade_out_and_stop', fadeOutTime: 1500, durationSec: 10 });
+    await openApp(page);
+    await enterShowMode(page);
+    const button = cueButton(page, cue.id);
+    await button.click();
+    await expect(button).toHaveClass(/playing/);
+    // Record every countdown line and where its text sits, from inside the page so no update is missed.
+    await page.evaluate((id) => {
+        const el = document.getElementById(`cue-fade-countdown-${id}`);
+        const btn = document.getElementById(`cue-btn-${id}`);
+        window.__fadeLabels = [];
+        // the name is rebuilt on every time update: always measure the current one
+        window.__nameTopBefore = Math.round(btn.querySelector('.cue-button-main-name').getBoundingClientRect().top);
+        new MutationObserver(() => {
+            if (!el.textContent) return;
+            const range = document.createRange();
+            range.selectNodeContents(el);
+            const text = range.getBoundingClientRect();
+            const b = btn.getBoundingClientRect();
+            window.__fadeLabels.push({
+                text: el.textContent,
+                left: Math.round(text.left),
+                offCenter: Math.abs((text.left + text.right) / 2 - (b.left + b.right) / 2),
+                timers: document.getElementById(`cue-time-current-${id}`).textContent,
+                nameTop: Math.round(btn.querySelector('.cue-button-main-name').getBoundingClientRect().top),
+                countdownBottom: Math.round(el.getBoundingClientRect().bottom),
+                timersTop: Math.round(btn.querySelector('.cue-time-display-container').getBoundingClientRect().top),
+            });
+        }).observe(el, { childList: true, characterData: true, subtree: true });
+    }, cue.id);
+    await button.click();
+    await expect(button).toHaveClass(/fading-out/);
+    await expect(button).not.toHaveClass(/fading/, { timeout: 5000 });
+    await expect(page.locator(`#cue-fade-countdown-${cue.id}`)).toHaveText('');
+    const labels = await page.evaluate(() => window.__fadeLabels);
+    const nameTopBefore = await page.evaluate(() => window.__nameTopBefore);
+    expect(labels.length).toBeGreaterThan(3);
+    for (const { text, offCenter, timers, nameTop, countdownBottom, timersTop } of labels) {
+        expect(nameTop).toBe(nameTopBefore); // the cue's name doesn't move up to make room
+        expect(countdownBottom).toBeLessThanOrEqual(timersTop); // the countdown sits just above the timers
+        expect(timersTop - countdownBottom).toBeLessThan(4);
+        expect(text).toMatch(/^↘ \d+ ms$/);
+        expect(offCenter).toBeLessThan(2); // centered, like the timers
+        expect(timers).toMatch(/^\d+:\d\d$/); // the timers keep running under it
+    }
+    const values = labels.map(({ text }) => parseInt(text.slice(2), 10));
+    expect(Math.max(...values)).toBeGreaterThanOrEqual(1000); // seen above one second...
+    expect(Math.min(...values)).toBeLessThan(1000); // ...and below it
+    expect(new Set(labels.map(({ left }) => left)).size).toBe(1); // the line never moves sideways
+});
+
+test('a fading-out button under the mouse shows the fade, not the hover color', async ({ page, request }) => {
+    const cue = await createTestCue(request, { retriggerBehavior: 'fade_out_and_stop', fadeOutTime: 2000, durationSec: 10 });
+    await openApp(page);
+    await enterShowMode(page);
+    const button = cueButton(page, cue.id);
+    await button.click();
+    await expect(button).toHaveClass(/playing/);
+    await button.click(); // the mouse stays on the button
+    await expect(button).toHaveClass(/fading-out/);
+    await page.waitForTimeout(500);
+    const bg = await button.evaluate((el) => getComputedStyle(el).backgroundColor);
+    expect(bg).not.toBe('rgb(76, 175, 80)'); // .cue-button.playing:hover
+});
+
+// Samples the button's background green channel on every frame while it has `cls`.
+async function sampleFadeBackground(page, cueId, cls) {
+    return page.evaluate(({ id, cls }) => new Promise((resolve) => {
+        const btn = document.getElementById(`cue-btn-${id}`);
+        const greens = [];
+        let seen = false;
+        const tick = () => {
+            if (btn.classList.contains(cls)) {
+                seen = true;
+                greens.push(Number(getComputedStyle(btn).backgroundColor.match(/\d+/g)[1]));
+            } else if (seen) {
+                return resolve(greens);
+            }
+            requestAnimationFrame(tick);
+        };
+        tick();
+    }), { id: cueId, cls });
+}
+
+test('the background fades from gray to green over a fade-in, and back over a fade-out', async ({ page, request }) => {
+    // --cue-default-bg #3a3a3a (green channel 58), --cue-playing-bg #228b22 (139)
+    const cue = await createTestCue(request, { fadeInTime: 1500, retriggerBehavior: 'fade_out_and_stop', fadeOutTime: 1500, durationSec: 10 });
+    await openApp(page);
+    await enterShowMode(page);
+    const button = cueButton(page, cue.id);
+
+    const fadeIn = sampleFadeBackground(page, cue.id, 'fading-in');
+    await button.click(); // the mouse stays on the button: the fade must show anyway
+    const up = await fadeIn;
+    expect(up[0]).toBeLessThan(80);
+    expect(up[up.length - 1]).toBeGreaterThan(120);
+    for (let i = 1; i < up.length; i++) expect(up[i]).toBeGreaterThanOrEqual(up[i - 1]);
+    expect(new Set(up.filter((g) => g > 70 && g < 125)).size).toBeGreaterThan(10); // a smooth ramp, not a jump
+
+    const fadeOut = sampleFadeBackground(page, cue.id, 'fading-out');
+    await button.click();
+    const down = await fadeOut;
+    expect(down[0]).toBeGreaterThan(120);
+    expect(down[down.length - 1]).toBeLessThan(80);
+    for (let i = 1; i < down.length; i++) expect(down[i]).toBeLessThanOrEqual(down[i - 1]);
+    expect(new Set(down.filter((g) => g > 70 && g < 125)).size).toBeGreaterThan(10);
 });
 
 test('Play New Instance: each click layers another copy, shown as ×N', async ({ page, request }) => {
@@ -309,29 +418,6 @@ test('a paused cue still shows as paused after a page reload', async ({ page, re
     await request.post(`/api/cues/${cue.id}/toggle-pause`);
     await openApp(page);
     await expect(cueButton(page, cue.id)).toHaveClass(/paused/);
-});
-
-test('edit mode: dragging a cue onto another reorders them, and the order is saved', async ({ page, request }) => {
-    const a = await createTestCue(request, { name: 'Order A' });
-    const b = await createTestCue(request, { name: 'Order B' });
-    const c = await createTestCue(request, { name: 'Order C' });
-    await openApp(page);
-    const names = () => page.locator('.cue-button .cue-button-main-name').allTextContents();
-    await expect.poll(names).toEqual(['Order A', 'Order B', 'Order C']);
-
-    const target = page.locator('.cue-wrapper', { has: cueButton(page, a.id) });
-    const box = await target.boundingBox();
-    await cueButton(page, c.id).dragTo(target, { targetPosition: { x: 5, y: box.height / 2 } });
-
-    await expect.poll(names).toEqual(['Order C', 'Order A', 'Order B']);
-    await expect.poll(async () => {
-        const { cues } = await (await request.get('/api/cues')).json();
-        return cues.map((cue) => cue.name);
-    }).toEqual(['Order C', 'Order A', 'Order B']);
-
-    await page.reload();
-    await expect.poll(names).toEqual(['Order C', 'Order A', 'Order B']);
-    void b;
 });
 
 test('Play New Instance on a paused cue plays it from the top', async ({ page, request }) => {

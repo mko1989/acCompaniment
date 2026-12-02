@@ -155,6 +155,12 @@ test('GET /api/remote/info reports server identity and network info', async () =
     assert.ok(Array.isArray(body.info.features.audioFormats));
 });
 
+test('remote info reports the app\'s own version', async () => {
+    const res = await fetch(`${server.baseUrl()}/api/remote/info`);
+    const { info } = await res.json();
+    assert.equal(info.version, require('../package.json').version);
+});
+
 test('remote info reports the port the server is actually listening on', async () => {
     const res = await fetch(`${server.baseUrl()}/api/remote/info`);
     const { info } = await res.json();

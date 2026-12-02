@@ -291,6 +291,8 @@ function loopbackSuite(options = {}) {
         skip,
         device: found,
         baseUrl: () => server.baseUrl(),
+        /** The server's stdout and stderr so far: { stdout, stderr }. */
+        serverOutput: () => server.output(),
         request, post, put, get,
         uploadTone, toneCue, tonePlaylist, warm,
         getCue, status, trigger, stop, updateCue, setConfig, waitForStatus, waitForIdle,

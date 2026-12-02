@@ -100,7 +100,7 @@ const test = base.test.extend({
         child.kill('SIGTERM');
         const timedOut = await Promise.race([exited.then(() => false), sleep(10000).then(() => true)]);
         if (timedOut) {
-            child.kill('SIGKILL'); // known rtaudio.js shutdown deadlock (FIX_PLAN.md G8)
+            child.kill('SIGKILL'); // known rtaudio.js shutdown deadlock (docs/history/FIX_PLAN.md G8)
             await exited;
         }
         fs.rmSync(dataDir, { recursive: true, force: true });

@@ -1,6 +1,6 @@
 {
   "name": "accompaniment",
-  "version": "2.0.0-beta.2",
+  "version": "2.0.0-beta.3",
   "private": true,
   "description": "acCompaniment soundboard. The app is the Rust binary in rust/app; this package holds the test tooling (node:test, Playwright).",
   "author": "Marcin Wardecki",
@@ -13,8 +13,8 @@
     "bundle:tray:mac-universal": "cargo build --release --target x86_64-apple-darwin --manifest-path rust/app/Cargo.toml && cargo build --release --target aarch64-apple-darwin --manifest-path rust/app/Cargo.toml && node scripts/stage-sidecar.js --universal && cd rust/tray && cargo tauri build --target universal-apple-darwin",
     "package:headless": "npm run build && node scripts/package-headless.js",
     "start": "npm run build && rust/app/target/release/accompaniment",
-    "test": "npm run build && npm run test:unit && npm run test:smoke && npm run test:e2e",
-    "test:rust": "cargo test --release --manifest-path rust/app/Cargo.toml && cargo test --release --manifest-path rust/tray/Cargo.toml",
+    "test": "npm run test:unit && npm run test:smoke && npm run test:e2e",
+    "test:rust": "npm run build && cargo test --release --manifest-path rust/app/Cargo.toml && node scripts/test-tray.js",
     "test:unit": "npm run test:rust && node --test test/unit/*.test.js",
     "test:smoke": "node --test --test-timeout=180000 test/*.test.js",
     "test:e2e": "playwright test",
@@ -23,12 +23,14 @@
     "fetch:ffmpeg": "node scripts/fetch-ffmpeg.js"
   },
   "devDependencies": {
-    "@hamitzor/rtaudio.js": "^2.2.0",
     "@playwright/test": "^1.63.0",
     "prebuild": "file:scripts/npm-stubs/prebuild",
     "ws": "^8.22.0",
     "yauzl": "^3.4.0",
     "yazl": "^3.3.1"
+  },
+  "optionalDependencies": {
+    "@hamitzor/rtaudio.js": "^2.2.0"
   },
   "overrides": {
     "@hamitzor/rtaudio.js": {

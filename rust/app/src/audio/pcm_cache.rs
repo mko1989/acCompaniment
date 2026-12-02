@@ -86,9 +86,61 @@ pub fn store(file_path: &str, dir: &str, decoded: &Decoded) -> Result<String, St
 
 /// `warmPcmCache`: decode once and keep it.
 pub fn warm(file_path: &str, dir: &str, sample_rate: u32) -> Result<(), String> {
+    #[cfg(test)]
+    let _running = gauge::Running::new(dir);
     if get_cached(file_path, dir, sample_rate).is_some() {
         return Ok(());
     }
     let decoded = decode_to_float32(file_path, sample_rate)?;
     store(file_path, dir, &decoded).map(|_| ())
+}
+
+/// Test-only: how many warms of one cache folder run at once, and how many have finished
+/// (WO-088).
+#[cfg(test)]
+pub(crate) mod gauge {
+    use std::collections::HashMap;
+    use std::sync::{LazyLock, Mutex};
+
+    #[derive(Clone, Copy, Default, Debug)]
+    pub(crate) struct Counts {
+        pub running: usize,
+        pub max_running: usize,
+        pub finished: usize,
+    }
+
+    static COUNTS: LazyLock<Mutex<HashMap<String, Counts>>> = LazyLock::new(Mutex::default);
+
+    fn with(dir: &str, f: impl FnOnce(&mut Counts)) {
+        let mut all = COUNTS.lock().unwrap_or_else(|p| p.into_inner());
+        f(all.entry(dir.to_string()).or_default());
+    }
+
+    pub(crate) fn counts(dir: &str) -> Counts {
+        let mut c = Counts::default();
+        with(dir, |x| c = *x);
+        c
+    }
+
+    /// Counts one warm while it lives.
+    pub(crate) struct Running(String);
+
+    impl Running {
+        pub(crate) fn new(dir: &str) -> Self {
+            with(dir, |c| {
+                c.running += 1;
+                c.max_running = c.max_running.max(c.running);
+            });
+            Running(dir.to_string())
+        }
+    }
+
+    impl Drop for Running {
+        fn drop(&mut self) {
+            with(&self.0, |c| {
+                c.running -= 1;
+                c.finished += 1;
+            });
+        }
+    }
 }

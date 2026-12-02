@@ -136,7 +136,31 @@ function cueButton(page, cueId) {
     return page.locator(`.cue-button[data-cue-id="${cueId}"]`);
 }
 
+/**
+ * Routes the page's WebSocket connections through the test, which can then
+ * watch, drop or answer messages and cut a connection. Call before opening
+ * the page. Returns the connections so far ({ page, server }
+ * WebSocketRoutes), newest last; `fromPage(message, connection)` and
+ * `fromServer(message, connection)` return false to drop a message, and a
+ * connection is cut as a server restart would with `connection.server.close()`.
+ */
+async function routeAppWebSocket(page, { fromPage, fromServer } = {}) {
+    const connections = [];
+    await page.routeWebSocket(/^wss?:\/\//, (ws) => {
+        const server = ws.connectToServer();
+        const connection = { page: ws, server };
+        connections.push(connection);
+        ws.onMessage((message) => {
+            if (fromPage?.(message, connection) !== false) server.send(message);
+        });
+        server.onMessage((message) => {
+            if (fromServer?.(message, connection) !== false) ws.send(message);
+        });
+    });
+    return connections;
+}
+
 module.exports = {
     makeTestWav, uniqueName, uploadTestAudio, createTestCue, createTestPlaylist, deleteCue,
-    getCue, getConfig, setConfig, engineVoices, openApp, enterShowMode, cueButton,
+    getCue, getConfig, setConfig, engineVoices, openApp, enterShowMode, cueButton, routeAppWebSocket,
 };

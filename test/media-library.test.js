@@ -11,7 +11,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
-const { useServer, makeTestWav } = require('./helpers/harness');
+const { useServer, makeTestWav, connectWs, wsInvoke } = require('./helpers/harness');
 const { api, sleep } = require('./helpers/api');
 const { ffmpegBinary } = require('./audio/lib/signals');
 
@@ -208,6 +208,70 @@ test('Replace refuses bad input and leaves the original untouched', async () => 
     assert.deepEqual(fs.readFileSync(path.join(audioDir(), 'Keep Me.wav')), before);
     const uploads = path.join(server.tempDataDir(), 'temp', 'uploads');
     assert.deepEqual(fs.existsSync(uploads) ? fs.readdirSync(uploads) : [], []);
+});
+
+test('Replace keeps a file in its subfolder and never touches a same-named file elsewhere', async () => {
+    const rootFile = (await upload('Twin.wav', 1)).body.audioFile;
+    fs.mkdirSync(path.join(audioDir(), 'sub'), { recursive: true });
+    fs.writeFileSync(path.join(audioDir(), 'sub', 'Twin.wav'), makeTestWav(2));
+    fs.writeFileSync(path.join(audioDir(), 'sub', 'Swap.wav'), makeTestWav(2));
+    const listed = (await t.get('/api/audio')).audioFiles;
+    const nested = listed.find((f) => f.relativePath === path.join('sub', 'Twin.wav'));
+    const nestedSwap = listed.find((f) => f.relativePath === path.join('sub', 'Swap.wav'));
+    assert.ok(nested && nestedSwap, 'the files in the subfolder are in the library');
+
+    const { status, body } = await replace(nested.id, 'Twin.wav', makeTestWav(3));
+    assert.equal(status, 200);
+    assert.equal(body.audioFile.id, nested.id);
+    assert.equal(body.audioFile.relativePath, path.join('sub', 'Twin.wav'), 'stays in its folder');
+    assert.deepEqual(fs.readFileSync(path.join(audioDir(), 'sub', 'Twin.wav')), makeTestWav(3));
+    assert.deepEqual(fs.readFileSync(path.join(audioDir(), 'Twin.wav')), makeTestWav(1), 'the root file is untouched');
+    assert.equal((await t.get(`/api/audio/${rootFile.id}`)).audioFile.relativePath, 'Twin.wav');
+
+    // A different file type lands in the same folder too.
+    const flac = path.join(server.tempDataDir(), 'nested-source.flac');
+    const wav = path.join(server.tempDataDir(), 'nested-source.wav');
+    fs.writeFileSync(wav, makeTestWav(1.5));
+    execFileSync(ffmpegBinary(), ['-y', '-loglevel', 'error', '-i', wav, flac]); // WO-034
+    const swapped = (await replace(nestedSwap.id, 'anything.flac', fs.readFileSync(flac))).body;
+    assert.equal(swapped.success, true);
+    assert.equal(swapped.audioFile.relativePath, path.join('sub', 'Swap.flac'));
+    assert.ok(fs.existsSync(path.join(audioDir(), 'sub', 'Swap.flac')));
+    assert.ok(!fs.existsSync(path.join(audioDir(), 'sub', 'Swap.wav')), 'old version removed');
+    assert.ok(!libraryFiles().includes('Swap.flac'), 'nothing lands in the root');
+});
+
+// Making the metadata folder read-only is how a failed save (a full disk, say) is simulated.
+const cannotChmod = process.platform === 'win32' || process.getuid?.() === 0;
+
+test('an upload whose library record cannot be saved fails and leaves nothing behind', { skip: cannotChmod && 'needs POSIX permissions (not root)' }, async () => {
+    const metadataDir = path.join(audioDir(), 'metadata');
+    fs.mkdirSync(metadataDir, { recursive: true });
+    fs.chmodSync(metadataDir, 0o555);
+    try {
+        const { status, body } = await upload('Unsaved.wav', 1);
+        assert.equal(body.success, false, 'the upload reports the failure');
+        assert.notEqual(status, 200);
+        assert.ok(!libraryFiles().includes('Unsaved.wav'), 'no file without a record');
+    } finally {
+        fs.chmodSync(metadataDir, 0o755);
+    }
+});
+
+test('the duration of a file found in the folder is probed once and kept in its record', async () => {
+    fs.mkdirSync(audioDir(), { recursive: true });
+    fs.writeFileSync(path.join(audioDir(), 'Dropped In.wav'), makeTestWav(2));
+    const ws = await connectWs(server.baseUrl());
+    try {
+        const res = await wsInvoke(ws, 'get-media-duration', { filePath: 'Dropped In.wav' });
+        assert.ok(Math.abs(res.payload - 2) < 0.05, `got ${res.payload}`);
+    } finally {
+        ws.close();
+    }
+    const listed = (await t.get('/api/audio')).audioFiles.find((f) => f.relativePath === 'Dropped In.wav');
+    assert.ok(Math.abs(listed.duration - 2) < 0.05, 'the record has the duration');
+    const onDisk = JSON.parse(fs.readFileSync(path.join(audioDir(), 'metadata', `${listed.id}.json`), 'utf8'));
+    assert.ok(Math.abs(onDisk.duration - 2) < 0.05, 'and it is saved');
 });
 
 // --- Serving -----------------------------------------------------------------

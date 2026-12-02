@@ -11,6 +11,9 @@ import * as modals from './ui/modals.js';
 import * as appConfigUI from './ui/appConfigUI.js';
 import * as waveformControls from './ui/waveformControls.js';
 import * as projects from './ui/projects.js';
+// File drops and playback status updates live in ui/core/ (re-exported below)
+import { initFileDrop, handleSingleFileDrop, handleMultipleFileDrop } from './ui/core/fileDrop.js';
+import { initPlaybackStatus, handleCueStatusUpdate, updateCueButtonTimeDisplay } from './ui/core/playbackStatus.js';
 
 // Module references that will be initialized
 let cueStoreModule; // Renamed for clarity, will hold the passed cueStore module
@@ -58,6 +61,8 @@ async function init(rcvdCueStore, rcvdAudioController, rcvdWebSocketBindings, rc
     // propertiesSidebar*.js cover everything the legacy sidebars.js did,
     // except per-cue OSC triggering (intentionally not carried forward).
     modalsModule = modals;
+    initFileDrop(cueStoreModule, appConfigUIModuleInternal, modalsModule);
+    initPlaybackStatus(cueStoreModule);
     uiModules.cueGrid = cueGrid;
     uiModules.configSidebar = configSidebar;
     uiModules.propertiesSidebar = propertiesSidebar;
@@ -288,6 +293,9 @@ function updateModeUI() {
             }
         }
     }
+
+    // Cues can be dragged to reorder only in edit mode (WO-074).
+    cueGrid.updateCueDraggability();
     
     console.log(`UI Mode Updated: Effective mode is now ${effectiveMode}`);
 }
@@ -395,144 +403,6 @@ async function handleWorkspaceChange() {
     console.log('UI Core: Workspace change handling complete.');
 }
 
-// Exposed for dragDropHandler to add files to a specific cue if properties sidebar is open
-async function handleSingleFileDrop(file, dropTargetElement) {
-    // In browser, file is a File object, not a filePath string
-    const mainDropArea = document.getElementById('cueGridContainer'); // Main grid
-    const propertiesSidebarDOM = document.getElementById('propertiesSidebar');
-    const cueConfigModalDOM = document.getElementById('cueConfigModal');
-    const multipleFilesDropModalDOM = document.getElementById('multipleFilesDropModal');
-
-    // 1. Try to delegate to properties sidebar if it's the target
-    if (propertiesSidebarDOM && !propertiesSidebarDOM.classList.contains('hidden') && propertiesSidebarDOM.contains(dropTargetElement)) {
-        // In browser, we need to upload the file first, then set the path
-        const formData = new FormData();
-        formData.append('audioFile', file);
-        
-        const uploadResponse = await fetch('/api/audio/upload', {
-            method: 'POST',
-            body: formData
-        });
-        
-        const uploadResult = await uploadResponse.json();
-        
-        if (uploadResult.success && await propertiesSidebar.setFilePathInProperties(uploadResult.audioFile)) {
-            console.log("UI Core (SingleDrop): Handled by open Properties Sidebar.");
-            return;
-        }
-    }
-
-    // 2. If not properties sidebar, check for general drop area to create a new cue
-    if (dropTargetElement === mainDropArea ||
-        (document.body.contains(dropTargetElement) &&
-         (!propertiesSidebarDOM || !propertiesSidebarDOM.contains(dropTargetElement)) &&
-         (!cueConfigModalDOM || !cueConfigModalDOM.contains(dropTargetElement)) &&
-         (!multipleFilesDropModalDOM || !multipleFilesDropModalDOM.contains(dropTargetElement)))) {
-        console.log("UI Core (SingleDrop): Matched general drop area. Attempting to create cue...");
-        try {
-            const activeAppConfig = appConfigUIModuleInternal && typeof appConfigUIModuleInternal.getCurrentAppConfig === 'function'
-                ? appConfigUIModuleInternal.getCurrentAppConfig() 
-                : {}; // Fallback to empty config
-            if (!activeAppConfig) {
-                console.error("UI Core (SingleDrop): App config not available!");
-                alert('Error: App configuration is not loaded. Cannot create cue.');
-                return;
-            }
-            console.log("UI Core (SingleDrop): App config loaded:", activeAppConfig);
-
-            // In browser, we need to upload the file first, then create the cue
-            const formData = new FormData();
-            formData.append('audioFile', file);
-            formData.append('name', file.name.replace(/\.[^/.]+$/, "")); // Remove extension
-
-            const uploadResponse = await fetch('/api/audio/upload', {
-                method: 'POST',
-                body: formData
-            });
-
-            const uploadResult = await uploadResponse.json();
-
-            if (!uploadResult.success) {
-                throw new Error(uploadResult.error || 'Failed to upload audio file');
-            }
-
-            console.log("UI Core (SingleDrop): Audio file uploaded:", uploadResult.audioFile.id);
-
-            const fileName = file.name;
-            const cueName = fileName.split('.').slice(0, -1).join('.') || 'New Cue';
-            const newCueData = {
-                name: cueName, 
-                type: 'single_file', 
-                audioFileId: uploadResult.audioFile.id,
-                relativePath: uploadResult.audioFile.relativePath,
-                volume: activeAppConfig.defaultVolume || 1.0,
-                fadeInTime: activeAppConfig.defaultFadeInTime || 0,
-                fadeOutTime: activeAppConfig.defaultFadeOutTime || 0,
-                loop: activeAppConfig.defaultLoopSingleCue || false,
-                retriggerBehavior: activeAppConfig.defaultRetriggerBehavior || 'restart',
-                shufflePlaylist: false, 
-                repeatOnePlaylistItem: false, 
-                trimStartTime: null, 
-                trimEndTime: null,
-            };
-            console.log("UI Core (SingleDrop): Prepared new cue data:", newCueData);
-
-            if (!cueStoreModule) {
-                console.error('UI Core (handleSingleFileDrop): cueStoreModule is not initialized!');
-                alert('Error: Cue store not available. Cannot create cue.');
-                return;
-            }
-            await cueStoreModule.addOrUpdateCue(newCueData);
-            console.log("UI Core (SingleDrop): Successfully called cueStoreModule.addOrUpdateCue. Cue should be created/updated.");
-        } catch (error) {
-            console.error('UI Core (SingleDrop): Error creating cue from drop:', error);
-            alert('Error creating cue from drop: ' + error.message);
-        }
-    } else {
-        console.log("UI Core (SingleDrop): Drop target not general area or open properties sidebar. Ignored by this handler.", dropTargetElement);
-    }
-}
-
-async function handleMultipleFileDrop(files, dropTargetElement) {
-    const mainDropArea = document.getElementById('cueGridContainer');
-    const propertiesSidebarDOM = document.getElementById('propertiesSidebar');
-    const cueConfigModalDOM = document.getElementById('cueConfigModal');
-    const multipleFilesDropModalDOM = document.getElementById('multipleFilesDropModal');
-
-    // 1. Try to delegate to properties sidebar if it's the target
-    if (propertiesSidebarDOM && !propertiesSidebarDOM.classList.contains('hidden') && propertiesSidebarDOM.contains(dropTargetElement)) {
-        const handled = await propertiesSidebar.addFilesToStagedPlaylist(files);
-        if (handled) {
-            console.log("UI Core (MultiDrop): Files added to open playlist's staged items.");
-            return;
-        }
-        console.log("UI Core (MultiDrop): Properties sidebar open but not on a playlist cue. Falling back to general drop handling.");
-    }
-
-    // 2. If not properties sidebar, check for general drop area to show modal
-    if (dropTargetElement === mainDropArea ||
-        (document.body.contains(dropTargetElement) &&
-         (!propertiesSidebarDOM || !propertiesSidebarDOM.contains(dropTargetElement)) &&
-         (!cueConfigModalDOM || !cueConfigModalDOM.contains(dropTargetElement)) &&
-         (!multipleFilesDropModalDOM || !multipleFilesDropModalDOM.contains(dropTargetElement)))) {
-        if (modalsModule && typeof modalsModule.showMultipleFilesDropModal === 'function') {
-            modalsModule.showMultipleFilesDropModal(files); // Show modal for multiple files
-            console.log("UI Core (MultiDrop): Showed multiple files modal for general drop.");
-        } else {
-            console.log("UI Core (MultiDrop): Multiple files dropped. Modal not available - using fallback.");
-            // Fallback: create separate cues for each file
-            const fileArray = Array.from(files);
-            for (const file of fileArray) {
-                await handleSingleFileDrop(file, dropTargetElement);
-            }
-        }
-    } else {
-         // If not a general area, and not properties sidebar, try assignFilesToRelevantTarget
-         // This might be a drop on a cue button or the new cue modal itself.
-         console.warn("UI Core (MultiDrop): Drop target not general area. No fallback implemented yet for this specific case.", dropTargetElement);
-    }
-}
-
 // New function to specifically refresh the cue grid display
 function refreshCueGrid() {
     if (cueGrid && typeof cueGrid.renderCues === 'function') {
@@ -544,77 +414,6 @@ function refreshCueGrid() {
 }
 
 
-// Highlights the playing item in the properties sidebar's playlist (when
-// that playlist is the one open), from the server's playlist position.
-function syncPlaylistHighlight(cueId, status, playlistIndex) {
-    const cue = cueStoreModule?.getCueById?.(cueId);
-    if (!cue || cue.type !== 'playlist' || typeof propertiesSidebar.highlightPlayingPlaylistItemInSidebar !== 'function') {
-        return;
-    }
-    const isActive = status === 'playing' || status === 'paused';
-    const index = typeof playlistIndex === 'number' ? playlistIndex : cue.currentPlaylistIndex;
-    const itemId = isActive ? (cue.playlistItems?.[index]?.id ?? null) : null;
-    propertiesSidebar.highlightPlayingPlaylistItemInSidebar(cueId, itemId);
-}
-
-// Function called by WebSocket bindings when playback time updates are received from server
-function handleCueStatusUpdate(payload) {
-    if (!payload?.cueId || !cueGrid) {
-        return;
-    }
-
-    const { cueId, status } = payload;
-    const isPlaying = status === 'playing';
-    const isPaused = status === 'paused';
-    const isCued = status === 'cued_next' || status === 'cued';
-
-    if (cueGrid.updateButtonPlayingState) {
-        cueGrid.updateButtonPlayingState(cueId, isPlaying || isPaused, null, isCued, null);
-    }
-    syncPlaylistHighlight(cueId, status, payload.playlistIndex);
-}
-
-function updateCueButtonTimeDisplay(data) {
-    if (!cueGrid || typeof cueGrid.updateCueButtonTime !== 'function') {
-        // console.warn('[UI_CORE_DEBUG] cueGrid.updateCueButtonTime is not available.');
-        return;
-    }
-    // console.log(`[UI_TIME_DEBUG] updateCueButtonTimeDisplay called for cueId: ${data.cueId}, currentTimeSec: ${data.currentTimeSec}, status: ${data.status}`);
-
-    // Ensure data contains necessary fields. Defaulting fade states to false if not present.
-    const cueId = data.cueId;
-    const isFadingIn = data.isFadingIn || false;
-    const isFadingOut = data.isFadingOut || false;
-    const fadeTimeRemainingMs = data.fadeTimeRemainingMs || 0;
-
-    if (cueId) {
-        const timeData = {
-            currentTimeFormatted: data.currentTimeFormatted || '00:00',
-            currentTime: data.currentTimeSec || 0,
-            duration: data.totalDurationSec || 0,
-            durationFormatted: data.totalDurationFormatted || '00:00',
-            remainingTime: data.remainingTimeSec || 0,
-            remainingTimeFormatted: data.remainingTimeFormatted || '00:00'
-        };
-        cueGrid.updateCueButtonTimeWithData(cueId, timeData, null, isFadingIn, isFadingOut, fadeTimeRemainingMs);
-        if (typeof cueGrid.updateCueButtonLevel === 'function') {
-            cueGrid.updateCueButtonLevel(cueId, data.peakLevel || 0);
-        }
-        // Update playing state (playing/paused/cued classes) so buttons show visual feedback
-        const status = data.status || 'stopped';
-        const isPlaying = status === 'playing';
-        const isPaused = status === 'paused';
-        const isCued = status === 'cued_next' || status === 'cued';
-        if (cueGrid.updateButtonPlayingState) {
-            cueGrid.updateButtonPlayingState(cueId, isPlaying || isPaused, null, isCued, null);
-        }
-        if (typeof data.playlistIndex === 'number') {
-            syncPlaylistHighlight(cueId, status, data.playlistIndex);
-        }
-    } else {
-        // console.warn('[UI_CORE_DEBUG] updateCueButtonTimeDisplay: cueId missing in data', data);
-    }
-}
 
 function isUIFullyInitialized() { // NEW GETTER
     return isUIModuleFullyInitialized;
